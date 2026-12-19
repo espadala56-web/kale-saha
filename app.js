@@ -17,7 +17,7 @@ const fmtTime = (iso) => new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', min
 const tl = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 }).format(n || 0);
 const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toLocaleUpperCase('tr')).join('');
 const KIND = { sozlesme: 'sözleşme', teklif: 'teklif', ziyaret: 'ziyaret', rapor: 'rapor' };
-const RES = { gorusuldu: 'Görüşüldü', yetkili_yok: 'Yetkili yoktu', ilgilenmedi: 'İlgilenmedi', tekrar_gel: 'Tekrar gelinecek' };
+const RES = { gorusuldu: 'Görüşüldü', potansiyel: 'Potansiyel', yetkili_yok: 'Yetkili yoktu', ilgilenmedi: 'İlgilenmedi', tekrar_gel: 'Tekrar gelinecek' };
 const PKG = { alarm: 'Alarm', kamera: 'Kamera', alarm_kamera: 'Alarm + Kamera', diger: 'Diğer' };
 const nameOf = (id) => S.peopleById[id]?.full_name ?? 'Eski üye';
 const isAdmin = () => S.me?.role === 'admin';
@@ -200,7 +200,7 @@ async function errMsg(error) {
 async function viewHome(d) {
   const isToday = d === today();
   const [{ data: reps, error: e1 }, { data: cons, error: e2 }] = await Promise.all([
-    sb.from('reports').select('id,user_id,report_date,door_count,body,created_at,updated_at').eq('report_date', d).order('created_at', { ascending: false }),
+    sb.from('reports').select('id,user_id,report_date,door_count,potential_count,body,created_at,updated_at').eq('report_date', d).order('created_at', { ascending: false }),
     sb.from('contracts').select('id,user_id,report_id,company,package,monthly_fee,signed_on').eq('signed_on', d),
   ]);
   if (e1 || e2) throw e1 || e2;
@@ -215,6 +215,7 @@ async function viewHome(d) {
   const reported = new Set(reps.map((r) => r.user_id));
   const missing = active.filter((p) => !reported.has(p.id));
   const doors = reps.reduce((a, r) => a + r.door_count, 0);
+  const pots = reps.reduce((a, r) => a + r.potential_count, 0);
 
   let progress = '';
   if (isToday) {
@@ -241,6 +242,7 @@ async function viewHome(d) {
         <div class="av ${mine ? 'me' : ''}">${esc(initials(nameOf(r.user_id)))}</div>
         <div class="grow"><div style="font-weight:600">${esc(nameOf(r.user_id))}</div><div class="small muted">${fmtTime(r.created_at)}</div></div>
         <div style="text-align:right"><div class="big">${r.door_count}</div><div class="small muted" style="margin-top:3px">çat kapı</div></div>
+        <div style="text-align:right;margin-left:8px"><div class="big" style="color:var(--amber)">${r.potential_count}</div><div class="small muted" style="margin-top:3px">potansiyel</div></div>
       </div>
       ${items.length || rc.length || ro.length ? '<div class="sep"></div>' : ''}
       ${items.length ? `<ul class="items">${items.slice(0, 6).map((l) => `<li>${fmtLine(l)}</li>`).join('')}</ul>${items.length > 6 ? `<div class="small muted" style="margin-top:6px">+${items.length - 6} madde daha</div>` : ''}` : ''}
@@ -263,6 +265,7 @@ async function viewHome(d) {
       </div>
       <div class="tiles">
         <div class="tile"><b>${doors}</b><span>Çat kapı</span></div>
+        <div class="tile"><b style="color:var(--amber)">${pots}</b><span>Potansiyel</span></div>
         <div class="tile"><b class="green">${cons.length}</b><span>Sözleşme</span></div>
         <div class="tile"><b>${reps.length}<span style="font-size:16px;color:var(--muted)">/${active.length}</span></b><span>Rapor girildi</span></div>
       </div>
@@ -293,6 +296,7 @@ async function viewWrite(d) {
   const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
   const initialBody = draft?.body ?? (rep ? lines(rep.body).map((l) => '• ' + l).join('\n') : '');
   const initialDoors = draft?.doors ?? rep?.door_count ?? 0;
+  const initialPots = draft?.pots ?? rep?.potential_count ?? 0;
   const newOffers = draft?.offers || [], newCons = draft?.cons || [], newVis = draft?.visits || [];
 
   $app.innerHTML = `<main class="page">
@@ -305,6 +309,14 @@ async function viewWrite(d) {
           <button type="button" id="dm" aria-label="Azalt">−</button>
           <input id="doors" inputmode="numeric" pattern="[0-9]*" value="${initialDoors}" aria-label="Çat kapı sayısı">
           <button type="button" id="dp" class="plus" aria-label="Artır">+</button>
+        </div>
+      </div>
+      <div class="card row between">
+        <div><label for="pots" style="font-weight:600">Potansiyel</label><div class="small muted" style="margin-top:2px">Takibe alınan işletme</div></div>
+        <div class="stepper">
+          <button type="button" id="pm" aria-label="Potansiyeli azalt">−</button>
+          <input id="pots" inputmode="numeric" pattern="[0-9]*" value="${initialPots}" aria-label="Potansiyel sayısı">
+          <button type="button" id="pp" class="plus" aria-label="Potansiyeli artır" style="background:var(--amber)">+</button>
         </div>
       </div>
 
@@ -347,6 +359,10 @@ async function viewWrite(d) {
   document.getElementById('dm').onclick = () => { $doors.value = clampDoors($doors.value) - 1 < 0 ? 0 : clampDoors($doors.value) - 1; saveDraft(); };
   document.getElementById('dp').onclick = () => { $doors.value = clampDoors($doors.value) + 1; saveDraft(); };
   $doors.oninput = () => { $doors.value = String($doors.value).replace(/\D/g, '').slice(0, 4); saveDraft(); };
+  const $pots = document.getElementById('pots');
+  document.getElementById('pm').onclick = () => { $pots.value = Math.max(0, clampDoors($pots.value) - 1); saveDraft(); };
+  document.getElementById('pp').onclick = () => { $pots.value = clampDoors($pots.value) + 1; saveDraft(); };
+  $pots.oninput = () => { $pots.value = String($pots.value).replace(/\D/g, '').slice(0, 4); saveDraft(); };
 
   // bullets: Enter starts a new "• " line; the send button is the only way to submit
   $body.addEventListener('focus', () => { if (!$body.value.trim()) { $body.value = '• '; } });
@@ -383,7 +399,7 @@ async function viewWrite(d) {
       <div class="grid2"><select class="in" data-f="package" aria-label="Paket">${Object.entries(PKG).map(([k, v]) => `<option value="${k}" ${c.package === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <input class="in" data-f="monthly_fee" inputmode="decimal" placeholder="Aylık ₺" value="${esc(c.monthly_fee || '')}" aria-label="Aylık abonelik bedeli"></div></div>`;
   const visList = document.getElementById('visList');
-  const visItem = (v, isNew) => `<div class="subitem ${isNew ? 'new-vis' : ''}" ${isNew ? `data-v='${esc(JSON.stringify(v))}'` : ''}><div class="grow"><div style="font-weight:600;font-size:14px">${esc(v.company)}</div><div class="small muted">${[v.district, RES[v.result]].filter(Boolean).map(esc).join(' · ')}</div></div><button type="button" class="link red" ${isNew ? 'data-rm' : `data-del-vis="${v.id}"`}>Sil</button></div>`;
+  const visItem = (v, isNew) => `<div class="subitem ${isNew ? 'new-vis' : ''}" data-res="${esc(v.result)}" ${isNew ? `data-v='${esc(JSON.stringify(v))}'` : ''}><div class="grow"><div style="font-weight:600;font-size:14px">${esc(v.company)}</div><div class="small muted">${[v.district, RES[v.result]].filter(Boolean).map(esc).join(' · ')}</div></div><button type="button" class="link red" ${isNew ? 'data-rm' : `data-del-vis="${v.id}"`}>Sil</button></div>`;
   visList.innerHTML = (myVis || []).map((v) => visItem(v, false)).join('') + newVis.map((v) => visItem(v, true)).join('');
   const addVisit = () => {
     const c = document.getElementById('vc'), dd = document.getElementById('vd');
@@ -391,6 +407,7 @@ async function viewWrite(d) {
     visList.insertAdjacentHTML('beforeend', visItem({ company, district: dd.value.trim(), result: document.getElementById('vr').value }, true));
     c.value = ''; dd.value = ''; c.focus();
     const n = visList.children.length; if (clampDoors($doors.value) < n) $doors.value = n;
+    const np = visList.querySelectorAll('[data-res="potansiyel"]').length; if (clampDoors($pots.value) < np) $pots.value = np;
     saveDraft(); dupCheck();
   };
   document.getElementById('addVis').onclick = addVisit;
@@ -423,7 +440,7 @@ async function viewWrite(d) {
   const collect = (sel) => [...document.querySelectorAll(sel)].map((el) => Object.fromEntries([...el.querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value.trim()])));
   function saveDraft() {
     clearTimeout(saveDraft._t);
-    saveDraft._t = setTimeout(() => localStorage.setItem(draftKey, JSON.stringify({ body: $body.value, doors: clampDoors($doors.value), offers: collect('.new-off'), cons: collect('.new-con'), visits: collectVis() })), 300);
+    saveDraft._t = setTimeout(() => localStorage.setItem(draftKey, JSON.stringify({ body: $body.value, doors: clampDoors($doors.value), pots: clampDoors($pots.value), offers: collect('.new-off'), cons: collect('.new-con'), visits: collectVis() })), 300);
   }
 
   // duplicate-visit warning (#5)
@@ -451,15 +468,15 @@ async function viewWrite(d) {
     const btn = document.getElementById('save'); btn.disabled = true;
     try {
       const body = lines($body.value).join('\n');
-      const door_count = clampDoors($doors.value);
+      const door_count = clampDoors($doors.value), potential_count = clampDoors($pots.value);
       const offersNew = collect('.new-off').filter((o) => o.company);
       const consNew = collect('.new-con').filter((c) => c.company).map((c) => ({ ...c, monthly_fee: Math.max(0, parseFloat(String(c.monthly_fee).replace(/\./g, '').replace(',', '.')) || 0) }));
       let reportId = rep?.id;
       if (rep) {
-        const { error } = await sb.from('reports').update({ body, door_count }).eq('id', rep.id);
+        const { error } = await sb.from('reports').update({ body, door_count, potential_count }).eq('id', rep.id);
         if (error) throw error;
       } else {
-        const { data, error } = await sb.from('reports').insert({ body, door_count, report_date: d }).select('id').single();
+        const { data, error } = await sb.from('reports').insert({ body, door_count, potential_count, report_date: d }).select('id').single();
         if (error) throw error;
         reportId = data.id;
       }
@@ -502,7 +519,7 @@ async function viewReport(id) {
     <div class="stack">
       <div class="card">
         <div class="row between"><div class="small muted">Gönderildi ${fmtTime(r.created_at)}${r.updated_at && new Date(r.updated_at) - new Date(r.created_at) > 60000 ? ' · düzenlendi ' + fmtTime(r.updated_at) : ''}</div>
-          <div style="text-align:right"><div class="big">${r.door_count}</div><div class="small muted" style="margin-top:3px">çat kapı</div></div></div>
+          <div class="row" style="gap:16px"><div style="text-align:right"><div class="big">${r.door_count}</div><div class="small muted" style="margin-top:3px">çat kapı</div></div><div style="text-align:right"><div class="big" style="color:var(--amber)">${r.potential_count}</div><div class="small muted" style="margin-top:3px">potansiyel</div></div></div></div>
         ${items.length ? `<div class="sep"></div><ul class="items">${items.map((l) => `<li>${fmtLine(l)}</li>`).join('')}</ul>` : ''}
         ${(cons || []).length || (offs || []).length ? `<div class="sep"></div><div class="stack" style="gap:8px">
           ${(cons || []).map((c) => `<div class="tag-line"><span class="chip green">${I.check}Sözleşme</span><span>${esc(c.company)} · ${PKG[c.package]}${c.monthly_fee > 0 ? ' · ' + tl(c.monthly_fee) + '/ay' : ''}</span></div>`).join('')}
@@ -558,8 +575,10 @@ function verdictHtml(rows) {
   const off = rows.find((x) => x.kind === 'teklif' && x.status === 'bekliyor');
   const offAny = rows.find((x) => x.kind === 'teklif');
   const vis = rows.find((x) => x.kind === 'ziyaret' || x.kind === 'rapor');
+  const pot = rows.find((x) => x.kind === 'ziyaret' && x.status === 'potansiyel');
   if (con) return `<div class="card" style="background:var(--green-bg)"><div style="font-weight:700;color:var(--green);font-size:17px">Zaten müşterimiz</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(con.company)} ile ${esc(fmtShort(con.on_date))} tarihinde sözleşme yapıldı (${esc(con.user_name)}).</div></div>`;
   if (off) return `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Teklif verilmiş, girmeyin</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(off.user_name)} ${esc(fmtShort(off.on_date))} tarihinde teklif verdi, dönüş bekleniyor. Girmeden önce ${esc(off.user_name)} ile konuşun.</div></div>`;
+  if (pot && !offAny) return `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Potansiyel müşteri, takipte</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(pot.user_name)} ${esc(fmtShort(pot.on_date))} tarihinde potansiyel olarak kaydetti. Girmeden önce ${esc(pot.user_name)} ile konuşun.</div></div>`;
   if (offAny || vis) { const x = offAny || vis; return `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Daha önce girilmiş</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(x.user_name)}, ${esc(fmtShort(x.on_date))}${x.kind === 'ziyaret' && RES[x.status] ? ' · ' + esc(RES[x.status]) : ''}${x.kind === 'teklif' && x.status === 'olumsuz' ? ' · teklif olumsuz sonuçlandı' : ''}. Aşağıdaki kayıtlara bakın.</div></div>`; }
   return `<div class="card"><div style="font-weight:700;font-size:17px">Kayıt yok</div><div class="sm muted" style="margin-top:4px;line-height:1.5">Ekipten kimse bu işletme için kayıt girmemiş. Girebilirsiniz.</div></div>`;
 }
@@ -623,7 +642,7 @@ async function viewBusiness(name) {
 async function exportExcel(from, to, label, summary) {
   const [{ utils, writeFile }, r1, r2, r3, r4] = await Promise.all([
     import('./vendor/xlsx.js'),
-    sb.from('reports').select('user_id,report_date,door_count,body').gte('report_date', from).lte('report_date', to).order('report_date').limit(10000),
+    sb.from('reports').select('user_id,report_date,door_count,potential_count,body').gte('report_date', from).lte('report_date', to).order('report_date').limit(10000),
     sb.from('visits').select('user_id,visit_date,company,district,result,note').gte('visit_date', from).lte('visit_date', to).order('visit_date').limit(10000),
     sb.from('offers').select('user_id,company,note,status,follow_up,created_at').gte('created_at', from + 'T00:00:00+03:00').lte('created_at', to + 'T23:59:59+03:00').order('created_at').limit(10000),
     sb.from('contracts').select('user_id,company,package,monthly_fee,signed_on').gte('signed_on', from).lte('signed_on', to).order('signed_on').limit(10000),
@@ -633,8 +652,8 @@ async function exportExcel(from, to, label, summary) {
   const ST = { bekliyor: 'Bekliyor', sozlesme: 'Sözleşmeye döndü', olumsuz: 'Olumsuz' };
   const sheet = (rows, widths, empty) => { const ws = utils.json_to_sheet(rows.length ? rows : [empty]); ws['!cols'] = widths.map((w) => ({ wch: w })); return ws; };
   const wb = utils.book_new();
-  utils.book_append_sheet(wb, sheet(summary.map((r) => ({ 'Kişi': r.p.full_name, 'Rapor günü': r.days, 'Çat kapı': r.doors, 'Günlük ort.': r.avg, 'Günlük hedef': r.p.daily_target, 'Teklif': r.offers, 'Sözleşme': r.cons, 'Aylık abonelik (₺)': r.fee })), [22, 11, 10, 11, 12, 8, 10, 18], { 'Kişi': 'Kayıt yok' }), 'Özet');
-  utils.book_append_sheet(wb, sheet(r1.data.map((r) => ({ 'Tarih': d(r.report_date), 'Kişi': nameOf(r.user_id), 'Çat kapı': r.door_count, 'Rapor': lines(r.body).map((l) => '• ' + l).join('\n') })), [11, 20, 9, 90], { 'Tarih': 'Kayıt yok' }), 'Raporlar');
+  utils.book_append_sheet(wb, sheet(summary.map((r) => ({ 'Kişi': r.p.full_name, 'Rapor günü': r.days, 'Çat kapı': r.doors, 'Günlük ort.': r.avg, 'Günlük hedef': r.p.daily_target, 'Potansiyel': r.pots, 'Teklif': r.offers, 'Sözleşme': r.cons, 'Aylık abonelik (₺)': r.fee })), [22, 11, 10, 11, 12, 11, 8, 10, 18], { 'Kişi': 'Kayıt yok' }), 'Özet');
+  utils.book_append_sheet(wb, sheet(r1.data.map((r) => ({ 'Tarih': d(r.report_date), 'Kişi': nameOf(r.user_id), 'Çat kapı': r.door_count, 'Potansiyel': r.potential_count, 'Rapor': lines(r.body).map((l) => '• ' + l).join('\n') })), [11, 20, 9, 11, 90], { 'Tarih': 'Kayıt yok' }), 'Raporlar');
   utils.book_append_sheet(wb, sheet(r2.data.map((v) => ({ 'Tarih': d(v.visit_date), 'Kişi': nameOf(v.user_id), 'İşletme': v.company, 'Semt': v.district, 'Sonuç': RES[v.result] || v.result, 'Not': v.note })), [11, 20, 32, 18, 16, 40], { 'Tarih': 'Kayıt yok' }), 'İşletmeler');
   utils.book_append_sheet(wb, sheet(r3.data.map((o) => ({ 'Tarih': d(ymd(new Date(o.created_at))), 'Kişi': nameOf(o.user_id), 'Firma': o.company, 'Not': o.note, 'Durum': ST[o.status], 'Dönüş tarihi': d(o.follow_up) })), [11, 20, 32, 40, 18, 13], { 'Tarih': 'Kayıt yok' }), 'Teklifler');
   utils.book_append_sheet(wb, sheet(r4.data.map((c) => ({ 'Tarih': d(c.signed_on), 'Kişi': nameOf(c.user_id), 'Firma': c.company, 'Paket': PKG[c.package], 'Aylık abonelik (₺)': Number(c.monthly_fee) })), [11, 20, 32, 16, 18], { 'Tarih': 'Kayıt yok' }), 'Sözleşmeler');
@@ -859,7 +878,7 @@ async function viewAdmin() {
   else if (per === 'ay') { from = monthStart(t); label = 'Bu ay'; }
   else { const lm = addDays(monthStart(t), -1); from = monthStart(lm); to = lm; label = 'Geçen ay'; }
   const [{ data: reps, error }, { data: cons }, { data: offs }, { data: todayReps }] = await Promise.all([
-    sb.from('reports').select('user_id,report_date,door_count').gte('report_date', from).lte('report_date', to).limit(5000),
+    sb.from('reports').select('user_id,report_date,door_count,potential_count').gte('report_date', from).lte('report_date', to).limit(5000),
     sb.from('contracts').select('user_id,package,monthly_fee,signed_on').gte('signed_on', from).lte('signed_on', to).limit(5000),
     sb.from('offers').select('user_id,status,created_at').gte('created_at', from + 'T00:00:00+03:00').lte('created_at', to + 'T23:59:59+03:00').limit(5000),
     sb.from('reports').select('user_id').eq('report_date', t),
@@ -871,6 +890,7 @@ async function viewAdmin() {
   const days = Math.max(1, Math.round((new Date(to) - new Date(from)) / 86400000) + 1);
   const mrr = cons.reduce((a, c) => a + Number(c.monthly_fee || 0), 0);
   const doors = reps.reduce((a, r) => a + r.door_count, 0);
+  const pots = reps.reduce((a, r) => a + r.potential_count, 0);
   const pk = Object.fromEntries(Object.keys(PKG).map((k) => [k, cons.filter((c) => c.package === k).length]));
 
   const rows = active.map((p) => {
@@ -878,7 +898,7 @@ async function viewAdmin() {
     const pc = cons.filter((c) => c.user_id === p.id);
     const d = pr.reduce((a, r) => a + r.door_count, 0);
     const avg = pr.length ? Math.round(d / pr.length) : 0;
-    return { p, days: pr.length, doors: d, avg, offers: offs.filter((o) => o.user_id === p.id).length, cons: pc.length, fee: pc.reduce((a, c) => a + Number(c.monthly_fee || 0), 0) };
+    return { p, days: pr.length, doors: d, pots: pr.reduce((a, r) => a + r.potential_count, 0), avg, offers: offs.filter((o) => o.user_id === p.id).length, cons: pc.length, fee: pc.reduce((a, c) => a + Number(c.monthly_fee || 0), 0) };
   }).sort((a, b) => b.cons - a.cons || b.doors - a.doors);
 
   $app.innerHTML = `<main class="page wide">
@@ -888,6 +908,7 @@ async function viewAdmin() {
         <button class="btn sm ghost" id="xls" style="height:46px">Excel'e aktar</button></div>
       <div class="tiles">
         <div class="tile"><b>${doors}</b><span>Çat kapı</span></div>
+        <div class="tile"><b style="color:var(--amber)">${pots}</b><span>Potansiyel</span></div>
         <div class="tile"><b>${offs.length}</b><span>Teklif</span></div>
         <div class="tile"><b class="green">${cons.length}</b><span>Sözleşme</span></div>
       </div>
@@ -906,7 +927,7 @@ async function viewAdmin() {
         <div class="card">
           <h2 class="h2">Hedefler · ${esc(label)}</h2>
           <div class="stack" style="gap:14px;margin-top:14px">
-            ${rows.map((r) => { const dt = r.p.daily_target * Math.max(1, r.days); const mt = r.p.monthly_contract_target; return `<div><div class="row between sm"><span style="font-weight:600">${esc(r.p.full_name)}</span><span class="muted">Ort. ${r.avg}/${r.p.daily_target} çat kapı · ${r.cons}${per !== 'hafta' ? '/' + mt : ''} sözleşme</span></div>
+            ${rows.map((r) => { const dt = r.p.daily_target * Math.max(1, r.days); const mt = r.p.monthly_contract_target; return `<div><div class="row between sm"><span style="font-weight:600">${esc(r.p.full_name)}</span><span class="muted">Ort. ${r.avg}/${r.p.daily_target} çat kapı · ${r.pots} potansiyel · ${r.cons}${per !== 'hafta' ? '/' + mt : ''} sözleşme</span></div>
               <div class="row" style="gap:8px;margin-top:8px"><div class="bar grow"><i style="width:${pct(r.doors, dt)}%"></i></div>${per !== 'hafta' ? `<div class="bar green grow"><i style="width:${pct(r.cons, mt)}%"></i></div>` : ''}</div></div>`; }).join('')}
           </div>
         </div>
@@ -914,8 +935,8 @@ async function viewAdmin() {
       <div class="card">
         <h2 class="h2">Kişi bazında · ${esc(label)}</h2>
         <div class="tbl-wrap" style="margin-top:8px"><table class="tbl">
-          <thead><tr><th scope="col">Kişi</th><th scope="col">Rapor günü</th><th scope="col">Çat kapı</th><th scope="col">Günlük ort.</th><th scope="col">Teklif</th><th scope="col">Sözleşme</th><th scope="col">Abonelik</th></tr></thead>
-          <tbody>${rows.map((r) => `<tr><td style="font-weight:600">${esc(r.p.full_name)}</td><td>${r.days}/${days}</td><td>${r.doors}</td><td>${r.avg}</td><td>${r.offers}</td><td class="green" style="font-weight:600">${r.cons}</td><td>${tl(r.fee)}</td></tr>`).join('')}</tbody>
+          <thead><tr><th scope="col">Kişi</th><th scope="col">Rapor günü</th><th scope="col">Çat kapı</th><th scope="col">Günlük ort.</th><th scope="col">Potansiyel</th><th scope="col">Teklif</th><th scope="col">Sözleşme</th><th scope="col">Abonelik</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr><td style="font-weight:600">${esc(r.p.full_name)}</td><td>${r.days}/${days}</td><td>${r.doors}</td><td>${r.avg}</td><td style="color:var(--amber);font-weight:600">${r.pots}</td><td>${r.offers}</td><td class="green" style="font-weight:600">${r.cons}</td><td>${tl(r.fee)}</td></tr>`).join('')}</tbody>
         </table></div>
       </div>
       <div class="card">

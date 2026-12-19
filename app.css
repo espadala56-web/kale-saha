@@ -140,3 +140,4 @@ dialog::backdrop{background:rgba(26,26,26,.35)}
 .msg-tools[hidden]{display:none}
 .btn{white-space:nowrap}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+@media (max-width:420px){.tile b{font-size:22px}.tile span{font-size:11px}}
