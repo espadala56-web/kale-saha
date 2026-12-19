@@ -1,4 +1,4 @@
-const CACHE = 'kale-saha-v1';
+const CACHE = 'kale-saha-v2';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon.png'];
 
 self.addEventListener('install', (e) => {

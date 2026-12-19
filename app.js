@@ -128,6 +128,7 @@ async function route(soft = false) {
       case 'rapor': await viewReport(r.arg); break;
       case 'teklifler': await viewOffers(); break;
       case 'ara': await viewSearch(decodeURIComponent(r.arg || '')); break;
+      case 'isletme': await viewBusiness(decodeURIComponent(r.arg || '')); break;
       case 'sohbet': await viewChat(); break;
       case 'yonetim': isAdmin() ? await viewAdmin() : (location.hash = '#/'); break;
       case 'profil': await viewProfile(); break;
@@ -507,7 +508,7 @@ async function viewReport(id) {
           ${(cons || []).map((c) => `<div class="tag-line"><span class="chip green">${I.check}Sözleşme</span><span>${esc(c.company)} · ${PKG[c.package]}${c.monthly_fee > 0 ? ' · ' + tl(c.monthly_fee) + '/ay' : ''}</span></div>`).join('')}
           ${(offs || []).map((o) => `<div class="tag-line"><span class="chip ${o.status === 'sozlesme' ? 'green' : o.status === 'olumsuz' ? 'gray' : 'amber'}">${o.status === 'sozlesme' ? 'Sözleşmeye döndü' : o.status === 'olumsuz' ? 'Olumsuz' : 'Teklif'}</span><span>${esc(o.company)}${o.note ? ' · ' + esc(o.note) : ''}${o.follow_up ? ' · dönüş ' + esc(fmtShort(o.follow_up)) : ''}</span></div>`).join('')}
         </div>` : ''}
-        ${(rvis || []).length ? `<div class="sep"></div><div class="sm" style="font-weight:600;margin-bottom:8px">Girilen işletmeler (${rvis.length})</div><div class="stack" style="gap:6px">${rvis.map((v) => `<div class="sm" style="line-height:1.45">${esc(v.company)}<span class="muted">${[v.district, RES[v.result]].filter(Boolean).map((x) => ' · ' + esc(x)).join('')}</span></div>`).join('')}</div>` : ''}
+        ${(rvis || []).length ? `<div class="sep"></div><div class="sm" style="font-weight:600;margin-bottom:8px">Girilen işletmeler (${rvis.length})</div><div class="stack" style="gap:6px">${rvis.map((v) => `<div class="sm" style="line-height:1.45"><a href="${bizHref(v.company)}" style="text-decoration:underline;text-underline-offset:2px">${esc(v.company)}</a><span class="muted">${[v.district, RES[v.result]].filter(Boolean).map((x) => ' · ' + esc(x)).join('')}</span></div>`).join('')}</div>` : ''}
         ${mine ? `<div class="sep"></div><a href="#/yaz/${r.report_date}" class="btn ghost sm">Raporu düzenle</a>` : ''}
       </div>
 
@@ -538,6 +539,108 @@ async function viewReport(id) {
 }
 
 /* ---------- business lookup (before entering) ---------- */
+const bizHref = (name) => '#/isletme/' + encodeURIComponent(String(name || '').trim().slice(0, 200));
+function kindChip(x) {
+  if (x.kind === 'kart') return '<span class="chip gray">Kart</span>';
+  if (x.kind === 'sozlesme') return '<span class="chip green">Sözleşme</span>';
+  if (x.kind === 'teklif') return `<span class="chip ${x.status === 'bekliyor' ? 'amber' : 'gray'}">${x.status === 'bekliyor' ? 'Teklif' : x.status === 'olumsuz' ? 'Teklif · olumsuz' : 'Teklif · sözleşme'}</span>`;
+  return x.kind === 'ziyaret' ? '<span class="chip gray">Ziyaret</span>' : '<span class="chip gray">Raporda</span>';
+}
+function histRow(x, link) {
+  const title = x.kind === 'rapor' ? x.detail : x.company;
+  const meta = x.kind === 'kart' ? esc(x.detail || 'İşletme kartı')
+    : `${esc(x.user_name)} · ${esc(fmtShort(x.on_date))}${x.kind === 'ziyaret' ? [x.detail, RES[x.status]].filter(Boolean).map((v) => ' · ' + esc(v)).join('') : x.kind !== 'rapor' && x.detail ? ' · ' + esc(x.detail) : ''}`;
+  const inner = `${kindChip(x)}<div class="grow"><div class="sm" style="font-weight:600">${esc(title)}</div><div class="small muted" style="margin-top:2px">${meta}</div></div>`;
+  return link ? `<a href="${bizHref(x.company)}" class="row" style="align-items:flex-start;padding:8px 0;min-height:44px">${inner}${I.right}</a>` : `<div class="row" style="align-items:flex-start;padding:8px 0">${inner}</div>`;
+}
+function verdictHtml(rows) {
+  const con = rows.find((x) => x.kind === 'sozlesme');
+  const off = rows.find((x) => x.kind === 'teklif' && x.status === 'bekliyor');
+  const offAny = rows.find((x) => x.kind === 'teklif');
+  const vis = rows.find((x) => x.kind === 'ziyaret' || x.kind === 'rapor');
+  if (con) return `<div class="card" style="background:var(--green-bg)"><div style="font-weight:700;color:var(--green);font-size:17px">Zaten müşterimiz</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(con.company)} ile ${esc(fmtShort(con.on_date))} tarihinde sözleşme yapıldı (${esc(con.user_name)}).</div></div>`;
+  if (off) return `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Teklif verilmiş, girmeyin</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(off.user_name)} ${esc(fmtShort(off.on_date))} tarihinde teklif verdi, dönüş bekleniyor. Girmeden önce ${esc(off.user_name)} ile konuşun.</div></div>`;
+  if (offAny || vis) { const x = offAny || vis; return `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Daha önce girilmiş</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(x.user_name)}, ${esc(fmtShort(x.on_date))}${x.kind === 'ziyaret' && RES[x.status] ? ' · ' + esc(RES[x.status]) : ''}${x.kind === 'teklif' && x.status === 'olumsuz' ? ' · teklif olumsuz sonuçlandı' : ''}. Aşağıdaki kayıtlara bakın.</div></div>`; }
+  return `<div class="card"><div style="font-weight:700;font-size:17px">Kayıt yok</div><div class="sm muted" style="margin-top:4px;line-height:1.5">Ekipten kimse bu işletme için kayıt girmemiş. Girebilirsiniz.</div></div>`;
+}
+function waLink(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.startsWith('0')) d = '9' + d; else if (d.length === 10 && d.startsWith('5')) d = '90' + d;
+  return d.length >= 11 ? 'https://wa.me/' + d : '';
+}
+
+/* ---------- business card (mini CRM) ---------- */
+async function viewBusiness(name) {
+  if (!name) { location.hash = '#/ara'; return; }
+  const [{ data: cards, error }, { data: hist }] = await Promise.all([sb.rpc('business_get', { n: name }), sb.rpc('visit_lookup', { q: name })]);
+  if (error) throw error;
+  const b = cards?.[0] || null;
+  const rows = (hist || []).filter((x) => x.kind !== 'kart');
+  const title = b?.name || name;
+  const wa = b ? waLink(b.phone) : '';
+  $app.innerHTML = `<main class="page">
+    <div class="top"><div><div class="eyebrow">İşletme kartı</div><h1 class="h1">${esc(title)}</h1></div>
+      <a href="#/ara/${encodeURIComponent(name)}" class="iconbtn" aria-label="Geri">${I.left}</a></div>
+    <div class="stack">
+      ${verdictHtml(rows)}
+      <div class="card stack" style="gap:12px">
+        ${b ? `
+          ${[['Semt / cadde', b.district], ['Yetkili', b.contact_name], ['Telefon', b.phone]].map(([k, v]) => `<div class="row between"><span class="sm muted">${k}</span><span class="sm" style="font-weight:600;text-align:right">${v ? esc(v) : '–'}</span></div>`).join('')}
+          ${b.notes ? `<div class="sm" style="line-height:1.5;white-space:pre-wrap;background:var(--field);border-radius:12px;padding:10px 12px">${esc(b.notes)}</div>` : ''}
+          ${b.phone ? `<div class="grid2"><a class="btn sm" href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">Ara</a>${wa ? `<a class="btn sm greenb" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : '<span></span>'}</div>` : ''}
+          <div class="row between"><span class="small muted">Son güncelleme: ${esc(nameOf(b.updated_by || b.created_by))}, ${esc(fmtShort(b.updated_at.slice(0, 10)))}</span><button class="link dark" id="edit">Düzenle</button></div>`
+        : `<div class="sm muted" style="line-height:1.5">Bu işletmenin kartı yok. Yetkili adı ve telefonu ekleyerek kart açın; ekipteki herkes görür.</div><button class="btn sm" id="edit" style="align-self:flex-start">${I.plus}Kart aç</button>`}
+      </div>
+      <button class="btn block ghost" id="logv">${I.plus}Bu işletmeye girdim, kaydet</button>
+      <h2 class="h2" style="margin-top:6px">Geçmiş</h2>
+      ${rows.length ? `<div class="card tight stack" style="gap:4px">${rows.map((x) => histRow(x, false)).join('')}</div>` : '<div class="small muted">Henüz kayıt yok.</div>'}
+    </div>
+  </main>${nav('ara')}<dialog id="dlg"></dialog>`;
+  document.getElementById('logv').onclick = () => logVisit(title);
+  document.getElementById('edit').onclick = () => {
+    const dlg = document.getElementById('dlg');
+    dlg.innerHTML = `<form method="dialog" class="stack" id="bf"><h2 class="h2">${b ? 'Kartı düzenle' : 'Kart aç'}</h2>
+      <div><label class="l" for="bn">İşletme adı</label><input class="in" id="bn" value="${esc(title)}" maxlength="200" required></div>
+      <div><label class="l" for="bd">Semt / cadde</label><input class="in" id="bd" value="${esc(b?.district || '')}" maxlength="100"></div>
+      <div class="grid2"><div><label class="l" for="bc">Yetkili</label><input class="in" id="bc" value="${esc(b?.contact_name || '')}" maxlength="100"></div>
+      <div><label class="l" for="bp">Telefon</label><input class="in" id="bp" type="tel" inputmode="tel" value="${esc(b?.phone || '')}" maxlength="30" placeholder="05xx xxx xx xx"></div></div>
+      <div><label class="l" for="bo">Notlar</label><textarea class="in" id="bo" maxlength="2000" style="min-height:90px">${esc(b?.notes || '')}</textarea></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn sm ghost" value="cancel" formnovalidate>Vazgeç</button><button class="btn sm" value="ok" id="bs">Kaydet</button></div></form>`;
+    dlg.showModal();
+    document.getElementById('bf').onsubmit = async (e) => {
+      if (e.submitter?.value !== 'ok') return;
+      e.preventDefault();
+      const s2 = document.getElementById('bs'); s2.disabled = true;
+      const row = { name: document.getElementById('bn').value.trim(), district: document.getElementById('bd').value.trim(), contact_name: document.getElementById('bc').value.trim(), phone: document.getElementById('bp').value.trim(), notes: document.getElementById('bo').value.trim() };
+      const { error: err } = b ? await sb.from('businesses').update(row).eq('id', b.id) : await sb.from('businesses').insert(row);
+      if (err) { s2.disabled = false; return fail(err, err.code === '23505' ? 'Bu adla bir kart zaten var.' : 'Kart kaydedilemedi.'); }
+      dlg.close(); toast('Kart kaydedildi');
+      if (location.hash === bizHref(row.name)) route(true); else location.hash = bizHref(row.name);
+    };
+  };
+}
+
+async function exportExcel(from, to, label, summary) {
+  const [{ utils, writeFile }, r1, r2, r3, r4] = await Promise.all([
+    import('./vendor/xlsx.js'),
+    sb.from('reports').select('user_id,report_date,door_count,body').gte('report_date', from).lte('report_date', to).order('report_date').limit(10000),
+    sb.from('visits').select('user_id,visit_date,company,district,result,note').gte('visit_date', from).lte('visit_date', to).order('visit_date').limit(10000),
+    sb.from('offers').select('user_id,company,note,status,follow_up,created_at').gte('created_at', from + 'T00:00:00+03:00').lte('created_at', to + 'T23:59:59+03:00').order('created_at').limit(10000),
+    sb.from('contracts').select('user_id,company,package,monthly_fee,signed_on').gte('signed_on', from).lte('signed_on', to).order('signed_on').limit(10000),
+  ]);
+  for (const r of [r1, r2, r3, r4]) if (r.error) throw r.error;
+  const d = (s) => (s ? s.split('-').reverse().join('.') : '');
+  const ST = { bekliyor: 'Bekliyor', sozlesme: 'Sözleşmeye döndü', olumsuz: 'Olumsuz' };
+  const sheet = (rows, widths, empty) => { const ws = utils.json_to_sheet(rows.length ? rows : [empty]); ws['!cols'] = widths.map((w) => ({ wch: w })); return ws; };
+  const wb = utils.book_new();
+  utils.book_append_sheet(wb, sheet(summary.map((r) => ({ 'Kişi': r.p.full_name, 'Rapor günü': r.days, 'Çat kapı': r.doors, 'Günlük ort.': r.avg, 'Günlük hedef': r.p.daily_target, 'Teklif': r.offers, 'Sözleşme': r.cons, 'Aylık abonelik (₺)': r.fee })), [22, 11, 10, 11, 12, 8, 10, 18], { 'Kişi': 'Kayıt yok' }), 'Özet');
+  utils.book_append_sheet(wb, sheet(r1.data.map((r) => ({ 'Tarih': d(r.report_date), 'Kişi': nameOf(r.user_id), 'Çat kapı': r.door_count, 'Rapor': lines(r.body).map((l) => '• ' + l).join('\n') })), [11, 20, 9, 90], { 'Tarih': 'Kayıt yok' }), 'Raporlar');
+  utils.book_append_sheet(wb, sheet(r2.data.map((v) => ({ 'Tarih': d(v.visit_date), 'Kişi': nameOf(v.user_id), 'İşletme': v.company, 'Semt': v.district, 'Sonuç': RES[v.result] || v.result, 'Not': v.note })), [11, 20, 32, 18, 16, 40], { 'Tarih': 'Kayıt yok' }), 'İşletmeler');
+  utils.book_append_sheet(wb, sheet(r3.data.map((o) => ({ 'Tarih': d(ymd(new Date(o.created_at))), 'Kişi': nameOf(o.user_id), 'Firma': o.company, 'Not': o.note, 'Durum': ST[o.status], 'Dönüş tarihi': d(o.follow_up) })), [11, 20, 32, 40, 18, 13], { 'Tarih': 'Kayıt yok' }), 'Teklifler');
+  utils.book_append_sheet(wb, sheet(r4.data.map((c) => ({ 'Tarih': d(c.signed_on), 'Kişi': nameOf(c.user_id), 'Firma': c.company, 'Paket': PKG[c.package], 'Aylık abonelik (₺)': Number(c.monthly_fee) })), [11, 20, 32, 16, 18], { 'Tarih': 'Kayıt yok' }), 'Sözleşmeler');
+  writeFile(wb, `Kale-Saha ${label} ${d(from)}-${d(to)}.xlsx`);
+}
+
 async function viewSearch(q0) {
   const { count: openOffers } = await sb.from('offers').select('id', { count: 'exact', head: true }).eq('status', 'bekliyor');
   $app.innerHTML = `<main class="page">
@@ -562,18 +665,9 @@ async function viewSearch(q0) {
     if (error) return fail(error);
     if (sq.value.trim() !== q) return;
     const rows = data || [];
-    const con = rows.find((x) => x.kind === 'sozlesme');
-    const off = rows.find((x) => x.kind === 'teklif' && x.status === 'bekliyor');
-    const offAny = rows.find((x) => x.kind === 'teklif');
-    const vis = rows.find((x) => x.kind === 'ziyaret' || x.kind === 'rapor');
-    let verdict;
-    if (con) verdict = `<div class="card" style="background:var(--green-bg)"><div style="font-weight:700;color:var(--green);font-size:17px">Zaten müşterimiz</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(con.company)} ile ${esc(fmtShort(con.on_date))} tarihinde sözleşme yapıldı (${esc(con.user_name)}).</div></div>`;
-    else if (off) verdict = `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Teklif verilmiş, girmeyin</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(off.user_name)} ${esc(fmtShort(off.on_date))} tarihinde teklif verdi, dönüş bekleniyor. Girmeden önce ${esc(off.user_name)} ile konuşun.</div></div>`;
-    else if (offAny || vis) { const x = offAny || vis; verdict = `<div class="card" style="background:var(--amber-bg)"><div style="font-weight:700;color:var(--amber);font-size:17px">Daha önce girilmiş</div><div class="sm" style="margin-top:4px;line-height:1.5">${esc(x.user_name)}, ${esc(fmtShort(x.on_date))}${x.kind === 'ziyaret' && RES[x.status] ? ' · ' + esc(RES[x.status]) : ''}${x.kind === 'teklif' && x.status === 'olumsuz' ? ' · teklif olumsuz sonuçlandı' : ''}. Aşağıdaki kayıtlara bakın.</div></div>`; }
-    else verdict = `<div class="card"><div style="font-weight:700;font-size:17px">Kayıt yok</div><div class="sm muted" style="margin-top:4px;line-height:1.5">Ekipten kimse bu işletme için kayıt girmemiş. Girebilirsiniz.</div></div>`;
-    const label = (x) => x.kind === 'sozlesme' ? '<span class="chip green">Sözleşme</span>' : x.kind === 'teklif' ? `<span class="chip ${x.status === 'bekliyor' ? 'amber' : 'gray'}">${x.status === 'bekliyor' ? 'Teklif' : x.status === 'olumsuz' ? 'Teklif · olumsuz' : 'Teklif · sözleşme'}</span>` : x.kind === 'ziyaret' ? '<span class="chip gray">Ziyaret</span>' : '<span class="chip gray">Raporda</span>';
+    const verdict = verdictHtml(rows);
     res.innerHTML = `<div class="stack" style="gap:10px">${verdict}
-      ${rows.length ? `<div class="card tight stack" style="gap:12px">${rows.map((x) => `<div class="row" style="align-items:flex-start">${label(x)}<div class="grow"><div class="sm" style="font-weight:600">${esc(x.kind === 'rapor' ? x.detail : x.company)}</div><div class="small muted" style="margin-top:2px">${esc(x.user_name)} · ${esc(fmtShort(x.on_date))}${x.kind === 'ziyaret' ? [x.detail, RES[x.status]].filter(Boolean).map((v) => ' · ' + esc(v)).join('') : x.kind !== 'rapor' && x.detail ? ' · ' + esc(x.detail) : ''}</div></div></div>`).join('')}</div>` : ''}
+      ${rows.length ? `<div class="card tight stack" style="gap:4px">${rows.map((x) => histRow(x, true)).join('')}</div>` : ''}
       <button class="btn block ghost" id="logv">${I.plus}Bu işletmeye girdim, kaydet</button></div>`;
     document.getElementById('logv').onclick = () => logVisit(q);
   };
@@ -790,7 +884,8 @@ async function viewAdmin() {
   $app.innerHTML = `<main class="page wide">
     <div class="top"><div><div class="eyebrow">Yönetici</div><h1 class="h1">Yönetim</h1></div>${meAvatar()}</div>
     <div class="stack">
-      <div class="seg" style="max-width:420px">${[['hafta', 'Bu hafta'], ['ay', 'Bu ay'], ['gecen', 'Geçen ay']].map(([k, v]) => `<button class="${per === k ? 'on' : ''}" data-per="${k}" aria-pressed="${per === k}">${v}</button>`).join('')}</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap"><div class="seg grow" style="max-width:420px">${[['hafta', 'Bu hafta'], ['ay', 'Bu ay'], ['gecen', 'Geçen ay']].map(([k, v]) => `<button class="${per === k ? 'on' : ''}" data-per="${k}" aria-pressed="${per === k}">${v}</button>`).join('')}</div>
+        <button class="btn sm ghost" id="xls" style="height:46px">Excel'e aktar</button></div>
       <div class="tiles">
         <div class="tile"><b>${doors}</b><span>Çat kapı</span></div>
         <div class="tile"><b>${offs.length}</b><span>Teklif</span></div>
@@ -833,6 +928,12 @@ async function viewAdmin() {
   </main>${nav('yonetim')}<dialog id="dlg"></dialog>`;
 
   document.querySelectorAll('[data-per]').forEach((b) => (b.onclick = () => { sessionStorage.setItem('per', b.dataset.per); route(); }));
+  document.getElementById('xls').onclick = async (ev) => {
+    const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Hazırlanıyor…';
+    try { await exportExcel(from, to, label, rows); toast('Excel dosyası indirildi'); }
+    catch (e) { fail(e, 'Excel dosyası hazırlanamadı.'); }
+    btn.disabled = false; btn.textContent = "Excel'e aktar";
+  };
   const remind = async (ids) => {
     const { data, error } = await sb.functions.invoke('notify', { body: { action: 'remind', user_ids: ids } });
     if (error || data?.error) return toast(data?.error || (await errMsg(error)), true);
